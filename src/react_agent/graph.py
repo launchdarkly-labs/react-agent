@@ -1,179 +1,213 @@
-"""Define a custom Reasoning and Action agent.
+"""Define a custom Reasoning and Action agent backed by LaunchDarkly AI SDK 1.x.
 
-Works with a chat model with tool calling support. Model, system prompt, and
-attached tools are sourced from a LaunchDarkly AI Config; tracking events use
-a single tracker created once per agent run so every metric event shares the
-same ``runId`` (the unit LaunchDarkly groups billing and analytics by — see
-``launchdarkly-server-sdk-ai`` 0.18.0).
+Model choice, system prompt, and attached tools are resolved from a LaunchDarkly
+AI config once per turn via ``inspect_config``. Live runs execute inside
+``execute_and_track`` with ``create_handler``, so duration, token usage, tool
+calls, and generation success or error are emitted automatically under one
+``runId`` per user turn.
 """
 
-import time
-from datetime import UTC, datetime
-from typing import Any, Dict, Literal, cast
+from __future__ import annotations
 
-from langchain_core.messages import AIMessage
+from collections.abc import Callable, Mapping
+from datetime import UTC, datetime
+from typing import Any, Literal, cast
+
+from langchain_core.messages import AIMessage, AnyMessage
 from langgraph.graph import StateGraph
 from langgraph.prebuilt import ToolNode
 from langgraph.runtime import Runtime
-from ldai.tracker import TokenUsage
-from ldai_langchain import create_langchain_model, get_ai_usage_from_response
-from ldai_langchain.langchain_helper import build_structured_tools
+from launchdarkly_ai_server import (
+    create_handler,
+    execute_and_track,
+    inspect_config,
+)
 
 from react_agent.context import Context
-from react_agent.ld_client import get_agent_config
+from react_agent.ld_client import (
+    AI_CONFIG_KEY,
+    DEFAULT_LD_CONTEXT,
+    create_chat_model,
+    render_prompt_template,
+    resolve_agent_config,
+)
 from react_agent.state import InputState, State
-from react_agent.tools import TOOL_FACTORIES
+from react_agent.tools import TOOL_FACTORIES, build_structured_tools
+from react_agent.utils import get_message_text
 
 
-async def call_model(
-    state: State, runtime: Runtime[Context]
-) -> Dict[str, Any]:
-    """Call the LLM powering our "agent".
+def _aggregate_usage(messages: list[AnyMessage]) -> dict[str, int]:
+    """Sum input and output token counts across all AIMessages in a turn."""
+    input_tokens = 0
+    output_tokens = 0
+    for msg in messages:
+        if not isinstance(msg, AIMessage):
+            continue
+        meta = getattr(msg, "usage_metadata", None) or {}
+        if isinstance(meta, Mapping):
+            input_tokens += int(meta.get("input_tokens") or 0)
+            output_tokens += int(meta.get("output_tokens") or 0)
+    return {
+        "input_tokens": input_tokens,
+        "output_tokens": output_tokens,
+        "total_tokens": input_tokens + output_tokens,
+    }
 
-    On the first tick of a run, resolve the AI Config and create the single
-    tracker reused by every subsequent tick. Per-step events (``track_tool_calls``)
-    fire here; at-most-once metrics (duration, tokens, success/error) are
-    deferred to ``finalize`` so they emit exactly once per run.
-    """
-    update: Dict[str, Any] = {}
-    ai_config = state.ai_config
-    if ai_config is None:
-        ai_config = get_agent_config(system_time=datetime.now(tz=UTC).isoformat())
-        update["ai_config"] = ai_config
-        if not ai_config.enabled:
-            update["messages"] = [
-                AIMessage(content="This assistant is currently disabled. Please try again later.")
-            ]
-            return update
-        update["tracker"] = ai_config.create_tracker()
-        update["start_perf_ns"] = time.perf_counter_ns()
-        # Materialize the tool factories once per run so each tool closes
-        # over this turn's max_search_results (etc.) and never re-evaluates
-        # the AI Config from inside its own body.
-        built = {name: factory(ai_config) for name, factory in TOOL_FACTORIES.items()}
-        update["tools"] = build_structured_tools(ai_config, built)
 
-    tracker = state.tracker or update["tracker"]
-    tools = state.tools or update["tools"]
+def _latest_user_text(messages: list[AnyMessage]) -> str:
+    """Return the most recent message text for LaunchDarkly input tracking."""
+    for msg in reversed(messages):
+        if getattr(msg, "type", None) == "human":
+            return get_message_text(msg)
+    return get_message_text(messages[-1]) if messages else ""
 
-    # create_langchain_model forwards every variation parameter (temperature,
-    # max_tokens, ...) to the provider SDK; init_chat_model alone would drop them.
-    model = create_langchain_model(ai_config).bind_tools(tools)
-    system_message = ai_config.instructions or ""
 
-    try:
+def _build_react_subgraph(
+    ai_config: dict[str, Any],
+    system_prompt: str,
+    tool_handlers: Mapping[str, Callable[..., Any]],
+) -> Any:
+    """Build the per-turn ReAct StateGraph using resolved config and tools."""
+    structured_tools = build_structured_tools(ai_config, tool_handlers)
+    base_model = create_chat_model(ai_config)
+    model = base_model.bind_tools(structured_tools) if structured_tools else base_model
+
+    async def call_model(state: State) -> dict[str, Any]:
         response = cast(
             AIMessage,
             await model.ainvoke(
-                [{"role": "system", "content": system_message}, *state.messages]
+                [{"role": "system", "content": system_prompt}, *state.messages]
             ),
         )
-    except Exception:
-        # Defer the track_error to finalize so duration + error fire on the
-        # same tracker (and therefore the same runId) as the rest of the run.
-        update["errored"] = True
-        return update
+        if state.is_last_step and response.tool_calls:
+            return {
+                "messages": [
+                    AIMessage(
+                        id=response.id,
+                        content=(
+                            "Sorry, I could not find an answer to your question "
+                            "in the specified number of steps."
+                        ),
+                    )
+                ]
+            }
+        return {"messages": [response]}
 
-    if response.tool_calls:
-        tracker.track_tool_calls([call["name"] for call in response.tool_calls])
-
-    usage = get_ai_usage_from_response(response)
-    if usage is not None:
-        update["input_tokens"] = usage.input
-        update["output_tokens"] = usage.output
-        update["total_tokens"] = usage.total
-
-    # Handle the case when it's the last step and the model still wants to use a tool
-    if state.is_last_step and response.tool_calls:
-        update["messages"] = [
-            AIMessage(
-                id=response.id,
-                content="Sorry, I could not find an answer to your question in the specified number of steps.",
+    def route_model_output(state: State) -> Literal["__end__", "tools"]:
+        last_message = state.messages[-1]
+        if not isinstance(last_message, AIMessage):
+            raise ValueError(
+                f"Expected AIMessage in output edges, but got {type(last_message).__name__}"
             )
-        ]
+        if not last_message.tool_calls or not structured_tools:
+            return "__end__"
+        return "tools"
+
+    sub = StateGraph(State, input_schema=InputState)
+    sub.add_node("call_model", call_model)
+    if structured_tools:
+        sub.add_node("tools", ToolNode(structured_tools))
+        sub.add_conditional_edges("call_model", route_model_output)
+        sub.add_edge("tools", "call_model")
     else:
-        update["messages"] = [response]
+        sub.add_edge("call_model", "__end__")
+    sub.add_edge("__start__", "call_model")
+    return sub.compile(name="ReAct Turn")
 
-    return update
 
+async def run_agent(
+    state: State, runtime: Runtime[Context]
+) -> dict[str, Any]:
+    """Resolve the LaunchDarkly AI config and execute one tracked ReAct turn."""
+    del runtime
+    system_time = datetime.now(tz=UTC).isoformat()
+    served = await resolve_agent_config(DEFAULT_LD_CONTEXT)
 
-async def finalize(state: State) -> Dict[str, Any]:
-    """Emit run-level metrics exactly once."""
-    if state.tracker is None:
-        return {}
-    state.tracker.track_duration((time.perf_counter_ns() - state.start_perf_ns) // 1_000_000)
-    if state.errored:
-        state.tracker.track_error()
-        return {}
-    if state.total_tokens or state.input_tokens or state.output_tokens:
-        state.tracker.track_tokens(
-            TokenUsage(total=state.total_tokens, input=state.input_tokens, output=state.output_tokens)
+    if not served.enabled:
+        return {
+            "messages": [
+                AIMessage(
+                    content="This assistant is currently disabled. Please try again later."
+                )
+            ]
+        }
+
+    # Materialize tool factories once per turn so every tool closes over this
+    # turn's custom parameters (e.g. max_search_results).
+    raw_tool_handlers = {
+        name: factory(served.config) for name, factory in TOOL_FACTORIES.items()
+    }
+    prior_messages = list(state.messages)
+    prior_count = len(prior_messages)
+
+    if served.from_fallback:
+        system_prompt = served.render_instructions({"system_time": system_time})
+        turn_graph = _build_react_subgraph(
+            served.config, system_prompt, raw_tool_handlers
         )
-    state.tracker.track_success()
-    return {}
+        result = await turn_graph.ainvoke({"messages": prior_messages})
+        new_messages = list(result["messages"])[prior_count:]
+        return {"messages": new_messages}
 
+    captured_new_messages: list[AnyMessage] = []
 
-# Define a new graph
+    async def _tracked_turn(
+        cfg: dict[str, Any],
+        _user_input: str | None,
+        tracked_tools: Mapping[str, Callable[..., Any]],
+        variables: dict[str, Any],
+        _history: list[dict[str, Any]] | None,
+    ) -> dict[str, Any]:
+        system_prompt = render_prompt_template(
+            cfg.get("instructions") or "", variables or {}
+        )
+        turn_graph = _build_react_subgraph(cfg, system_prompt, tracked_tools)
+        result = await turn_graph.ainvoke({"messages": prior_messages})
+        turn_messages = list(result["messages"])[prior_count:]
+        captured_new_messages.extend(turn_messages)
+
+        final_text = ""
+        for msg in reversed(turn_messages):
+            if isinstance(msg, AIMessage):
+                final_text = get_message_text(msg)
+                break
+
+        return {
+            "output": final_text,
+            "usage": _aggregate_usage(turn_messages),
+        }
+
+    handler = create_handler((served.provider_name, "agent"), _tracked_turn)
+    try:
+        await execute_and_track(
+            config_key=AI_CONFIG_KEY,
+            config=served.config,
+            meta=served.meta,
+            user_context=DEFAULT_LD_CONTEXT,
+            handler=handler,
+            user_input=_latest_user_text(prior_messages),
+            tool_handlers=raw_tool_handlers,
+            variables={"system_time": system_time},
+        )
+    except RuntimeError:
+        # Guard against silently falling back when LaunchDarkly is healthy and
+        # serving an enabled variation.
+        if (await inspect_config(AI_CONFIG_KEY, DEFAULT_LD_CONTEXT)).get("enabled"):
+            raise
+        system_prompt = served.render_instructions({"system_time": system_time})
+        turn_graph = _build_react_subgraph(
+            served.config, system_prompt, raw_tool_handlers
+        )
+        result = await turn_graph.ainvoke({"messages": prior_messages})
+        return {"messages": list(result["messages"])[prior_count:]}
+
+    return {"messages": captured_new_messages}
+
 
 builder = StateGraph(State, input_schema=InputState, context_schema=Context)
-
-async def run_tools(state: State) -> Dict[str, Any]:
-    """Dispatch tool calls using the tools materialized for this run.
-
-    ToolNode dispatches by tool name and only sees what's in its constructor
-    list, so we build it fresh per step from state.tools (populated by
-    call_model on the first tick) instead of pre-binding a static set.
-    """
-    return await ToolNode(list(state.tools)).ainvoke({"messages": list(state.messages)})
-
-
-# Define the nodes we will cycle between
-builder.add_node(call_model)
-builder.add_node("tools", run_tools)
-builder.add_node(finalize)
-
-# Set the entrypoint as `call_model`
-# This means that this node is the first one called
-builder.add_edge("__start__", "call_model")
-
-
-def route_model_output(state: State) -> Literal["finalize", "tools"]:
-    """Determine the next node based on the model's output.
-
-    This function checks if the model's last message contains tool calls.
-
-    Args:
-        state (State): The current state of the conversation.
-
-    Returns:
-        str: The name of the next node to call ("finalize" or "tools").
-    """
-    if state.errored or (state.ai_config and not state.ai_config.enabled):
-        return "finalize"
-    last_message = state.messages[-1]
-    if not isinstance(last_message, AIMessage):
-        raise ValueError(
-            f"Expected AIMessage in output edges, but got {type(last_message).__name__}"
-        )
-    # If there is no tool call, then we finish (via finalize so metrics emit)
-    if not last_message.tool_calls:
-        return "finalize"
-    # Otherwise we execute the requested actions
-    return "tools"
-
-
-# Add a conditional edge to determine the next step after `call_model`
-builder.add_conditional_edges(
-    "call_model",
-    # After call_model finishes running, the next node(s) are scheduled
-    # based on the output from route_model_output
-    route_model_output,
-)
-
-# Add a normal edge from `tools` to `call_model`
-# This creates a cycle: after using tools, we always return to the model
-builder.add_edge("tools", "call_model")
-builder.add_edge("finalize", "__end__")
+builder.add_node("agent", run_agent)
+builder.add_edge("__start__", "agent")
+builder.add_edge("agent", "__end__")
 
 # Compile the builder into an executable graph
 graph = builder.compile(name="ReAct Agent")

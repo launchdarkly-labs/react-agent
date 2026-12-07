@@ -23,9 +23,9 @@ By default, it's set up with a basic set of tools, but can be easily extended wi
 
 ## LaunchDarkly AI Configs
 
-The model, system prompt, and attached tools are sourced from a LaunchDarkly AI Config (`react-agent-demo > react-agent`); set `LD_SDK_KEY` in `.env` to use the live config or omit it to fall through to the code defaults in [`src/react_agent/ld_client.py`](./src/react_agent/ld_client.py).
+The model, system prompt, and attached tools are sourced from a LaunchDarkly [AI config](https://launchdarkly.com/docs/home/agentcontrol?utm_source=github&utm_medium=referral&utm_campaign=devrel_fy27&utm_content=scarlett_react_agent) (`react-agent`) via `launchdarkly-ai-server` 1.x (Python 3.12+). Set `LD_SDK_KEY` in `.env` to use the live config, or omit it to fall through to the code defaults in [`src/react_agent/ld_client.py`](./src/react_agent/ld_client.py). Need an account? [Sign up for LaunchDarkly](https://app.launchdarkly.com/signup?utm_source=github&utm_medium=referral&utm_campaign=devrel_fy27&utm_content=scarlett_react_agent).
 
-`call_model` creates one `LDAIConfigTracker` on its first tick of each run and stashes it on `State`; subsequent ticks reuse it so all metric events share the per-execution `runId` LaunchDarkly bills against (`launchdarkly-server-sdk-ai` 0.18.0). The `finalize` node emits the at-most-once metrics (`track_duration`, `track_tokens`, `track_success`/`track_error`) once per run.
+`run_agent` resolves the config once per turn with `inspect_config` and executes the ReAct loop inside `execute_and_track` using `create_handler((provider, "agent"), ...)`. Duration, tokens, tool calls (scoped to the active variation), and success or error metrics emit automatically under one per-turn `runId`. OpenTelemetry span content capture defaults to `True`; call `configure(options=SDKOptions(capture_content=False))` if you need to suppress prompt and response text on spans.
 
 ## Getting Started
 
@@ -43,10 +43,10 @@ The primary [search tool](./src/react_agent/tools.py) [^1] used is [Tavily](http
 
 ### Setup Model
 
-The defaults values for `model` are shown below:
+The default value for `model` in the offline fallback is:
 
 ```yaml
-model: claude-sonnet-4-5-20250929
+model: claude-sonnet-5-5
 ```
 
 Follow the instructions below to get set up, or pick one of the additional options.
