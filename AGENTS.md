@@ -5,9 +5,9 @@ LangGraph ReAct agent migrated from hardcoded prompts, models, and tools to Laun
 ## Names are contracts
 
 - LaunchDarkly AI config key: `react-agent` (`AI_CONFIG_KEY` in `src/react_agent/ld_client.py`).
-- Tool registry key: `search` (`TOOL_FACTORIES` in `src/react_agent/tools.py`). Only tools attached to the active LaunchDarkly variation are exposed to the model (SEC-9507).
-- Custom model parameter: `max_search_results` under `model.custom` (default `10`). Never spread raw `model.parameters` into provider constructors; `pick_model_parameters()` enforces an explicit allowlist.
-- Mustache variable: `{{ system_time }}` rendered through `launchdarkly_ai_server.parse_template`.
+- Tool registry key: `search` (`TOOL_FACTORIES` and `TOOL_ARGS_SCHEMAS` in `src/react_agent/tools.py`). Only tools attached to the active LaunchDarkly variation are exposed to the model.
+- Custom model parameter: `max_search_results` under `model.custom` (default `10`). Never spread raw `model.parameters` into provider constructors; `pick_model_parameters()` enforces a per-provider allowlist.
+- Prompt template variable: `{{system_time}}` rendered through `launchdarkly_ai_server.parse_template` (`render_prompt_template()` normalizes optional whitespace inside braces).
 - LangGraph Studio export: `./src/react_agent/graph.py:graph` (`langgraph.json`, assistant id `agent`).
 
 ## Branch map
@@ -33,4 +33,4 @@ LangGraph ReAct agent migrated from hardcoded prompts, models, and tools to Laun
 - Uses `launchdarkly-ai-server>=1.1.0` (`init_client`, `inspect_config`, `parse_template`, `create_handler`, `execute_and_track`).
 - Do not hardcode `temperature` in fallback configs or model calls (Claude 5.5 and GPT-6 reject it).
 - Extract message text through `AIMessage.text` (`utils.get_message_text`) so thinking blocks and Responses API list payloads stay clean.
-- OpenTelemetry span content capture defaults to `True`; call `configure(options=SDKOptions(capture_content=False))` if you need to suppress prompt and response text on spans.
+- OpenTelemetry span content capture defaults to `True` for SDK provider handlers and offline evaluation runs (custom `create_handler` functions do not emit OpenTelemetry spans on their own); call `configure(options=SDKOptions(capture_content=False))` if you need to suppress prompt and response text on spans.

@@ -1255,25 +1255,6 @@ otel = [
 ]
 
 [[package]]
-name = "launchdarkly-ai-langchain-agents"
-version = "1.0.2"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "langchain" },
-    { name = "langchain-core" },
-    { name = "langchain-openai" },
-    { name = "langgraph" },
-    { name = "langgraph-prebuilt" },
-    { name = "launchdarkly-ai-server" },
-    { name = "opentelemetry-api" },
-    { name = "pydantic" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/a1/fe/a7f4bac11b57e1fb29f80d538953de7b0b1cfe4ce2316fc6152e0d01c4e2/launchdarkly_ai_langchain_agents-1.0.2.tar.gz", hash = "sha256:3b632b16a9fcab4bb1b405cebec89f8c139c86b9e448f8719dafc7726d98ec49", size = 72978, upload-time = "2026-12-01T07:26:46.318Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/3e/1a/64d556474b291b261cf71f6f8c69d7d1d9ef7250d559ecab9feb3ae11825/launchdarkly_ai_langchain_agents-1.0.2-py3-none-any.whl", hash = "sha256:12f3d36ecba5d6dca7b2895f7d20ac289e77fc94f158ff76baf7ae57c4afb0d3", size = 31368, upload-time = "2026-12-01T07:26:45.279Z" },
-]
-
-[[package]]
 name = "launchdarkly-ai-server"
 version = "1.2.0"
 source = { registry = "https://pypi.org/simple" }
@@ -2320,7 +2301,6 @@ dependencies = [
     { name = "langchain-openai" },
     { name = "langchain-tavily" },
     { name = "langgraph" },
-    { name = "launchdarkly-ai-langchain-agents" },
     { name = "launchdarkly-ai-server" },
     { name = "launchdarkly-server-sdk" },
     { name = "python-dotenv" },
@@ -2347,9 +2327,8 @@ requires-dist = [
     { name = "langchain-openai", specifier = ">=0.1.22" },
     { name = "langchain-tavily", specifier = ">=0.1" },
     { name = "langgraph", specifier = ">=1.0.0" },
-    { name = "launchdarkly-ai-langchain-agents", specifier = ">=1.0.0" },
     { name = "launchdarkly-ai-server", specifier = ">=1.1.0" },
-    { name = "launchdarkly-server-sdk", specifier = ">=9.18.4" },
+    { name = "launchdarkly-server-sdk", specifier = ">=9.18.4,<10" },
     { name = "mypy", marker = "extra == 'dev'", specifier = ">=1.11.1" },
     { name = "python-dotenv", specifier = ">=1.0.1" },
     { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.6.1" },

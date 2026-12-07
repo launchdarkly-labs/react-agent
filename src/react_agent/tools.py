@@ -12,16 +12,27 @@ from typing import Any
 
 from langchain_core.tools import StructuredTool
 from langchain_tavily import TavilySearch
+from pydantic import BaseModel, Field
+
+
+class SearchArgs(BaseModel):
+    """Input schema for the Tavily search tool."""
+
+    query: str = Field(description="Search query string.")
 
 
 def make_search(ai_config: dict[str, Any]) -> Callable[..., Any]:
     """Build a search tool that closes over this turn's max_search_results."""
     custom = (ai_config.get("model") or {}).get("custom") or {}
-    max_results = int(custom.get("max_search_results") or 10)
+    raw_max_results = custom.get("max_search_results")
+    max_results = 10 if raw_max_results is None else int(raw_max_results)
 
     async def search(query: str) -> dict[str, Any]:
         """Search for general web results using the Tavily search engine."""
-        return await TavilySearch(max_results=max_results).ainvoke({"query": query})
+        result: dict[str, Any] = await TavilySearch(max_results=max_results).ainvoke(
+            {"query": query}
+        )
+        return result
 
     return search
 
@@ -29,6 +40,14 @@ def make_search(ai_config: dict[str, Any]) -> Callable[..., Any]:
 # Registry of tool factories keyed by the LaunchDarkly AI Tool name.
 TOOL_FACTORIES: dict[str, Callable[[dict[str, Any]], Callable[..., Any]]] = {
     "search": make_search,
+}
+
+# Explicit Pydantic input schemas keyed by LaunchDarkly AI Tool name.
+# Required because launchdarkly_ai_server.wrap_tool_handlers wraps tool
+# callables in ``async def wrapper(*args, **kwargs)`` without functools.wraps,
+# so LangChain cannot infer tool arguments from the wrapped signature alone.
+TOOL_ARGS_SCHEMAS: dict[str, type[BaseModel]] = {
+    "search": SearchArgs,
 }
 
 
@@ -54,6 +73,18 @@ def configured_tool_specs(ai_config: dict[str, Any]) -> dict[str, dict[str, Any]
     return specs
 
 
+def _args_schema_for_tool(
+    name: str, spec: Mapping[str, Any]
+) -> type[BaseModel] | dict[str, Any] | None:
+    """Resolve an explicit args_schema for a tool so wrapped handlers invoke cleanly."""
+    if name in TOOL_ARGS_SCHEMAS:
+        return TOOL_ARGS_SCHEMAS[name]
+    params = spec.get("parameters")
+    if isinstance(params, Mapping) and params:
+        return dict(params)
+    return None
+
+
 def build_structured_tools(
     ai_config: dict[str, Any],
     tool_handlers: Mapping[str, Callable[..., Any]],
@@ -68,11 +99,13 @@ def build_structured_tools(
         description = str(
             spec.get("description") or (fn.__doc__ or "").strip() or f"Run {name}"
         )
+        args_schema = _args_schema_for_tool(name, spec)
         structured.append(
             StructuredTool.from_function(
                 coroutine=fn,
                 name=name,
                 description=description,
+                args_schema=args_schema,
             )
         )
     return structured

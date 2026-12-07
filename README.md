@@ -25,7 +25,7 @@ By default, it's set up with a basic set of tools, but can be easily extended wi
 
 The model, system prompt, and attached tools are sourced from a LaunchDarkly [AI config](https://launchdarkly.com/docs/home/agentcontrol?utm_source=github&utm_medium=referral&utm_campaign=devrel_fy27&utm_content=scarlett_react_agent) (`react-agent`) via `launchdarkly-ai-server` 1.x (Python 3.12+). Set `LD_SDK_KEY` in `.env` to use the live config, or omit it to fall through to the code defaults in [`src/react_agent/ld_client.py`](./src/react_agent/ld_client.py). Need an account? [Sign up for LaunchDarkly](https://app.launchdarkly.com/signup?utm_source=github&utm_medium=referral&utm_campaign=devrel_fy27&utm_content=scarlett_react_agent).
 
-`run_agent` resolves the config once per turn with `inspect_config` and executes the ReAct loop inside `execute_and_track` using `create_handler((provider, "agent"), ...)`. Duration, tokens, tool calls (scoped to the active variation), and success or error metrics emit automatically under one per-turn `runId`. OpenTelemetry span content capture defaults to `True`; call `configure(options=SDKOptions(capture_content=False))` if you need to suppress prompt and response text on spans.
+`run_agent` resolves the config once per turn with `inspect_config` and executes the ReAct loop inside `execute_and_track` using `create_handler((provider, "agent"), ...)`. Duration, tokens, tool calls (scoped to the active variation), and success or error metrics emit automatically under one per-turn `runId`. OpenTelemetry span content capture defaults to `True` for SDK provider handlers and offline evaluation runs (custom `create_handler` functions do not emit OpenTelemetry spans on their own); call `configure(options=SDKOptions(capture_content=False))` if you need to suppress prompt and response text on spans.
 
 ## Getting Started
 
@@ -76,9 +76,9 @@ OPENAI_API_KEY=your-api-key
 
 ## How to customize
 
-1. **Add new tools**: Extend the agent's capabilities by adding new tools in [tools.py](./src/react_agent/tools.py). These can be any Python functions that perform specific tasks.
-2. **Select a different model**: We default to Anthropic's Claude 3 Sonnet. You can select a compatible chat model using `provider/model-name` via runtime context. Example: `openai/gpt-4-turbo-preview`.
-3. **Customize the prompt**: We provide a default system prompt in [prompts.py](./src/react_agent/prompts.py). You can easily update this via context in the studio.
+1. **Add new tools**: Register a tool factory in `TOOL_FACTORIES` and an input schema in `TOOL_ARGS_SCHEMAS` in [tools.py](./src/react_agent/tools.py), then attach the tool definition to your `react-agent` variation in LaunchDarkly.
+2. **Select a different model**: Change the model and provider on your `react-agent` AI config variation in LaunchDarkly. The offline fallback in [ld_client.py](./src/react_agent/ld_client.py) defaults to Anthropic `claude-sonnet-5-5`.
+3. **Customize the prompt**: Edit the system instructions on your `react-agent` AI config variation in LaunchDarkly. The offline fallback system prompt lives in [prompts.py](./src/react_agent/prompts.py).
 
 You can also quickly extend this template by:
 
@@ -87,7 +87,7 @@ You can also quickly extend this template by:
 
 ## Development
 
-While iterating on your graph, you can edit past state and rerun your app from past states to debug specific nodes. Local changes will be automatically applied via hot reload. Try adding an interrupt before the agent calls tools, updating the default system message in `src/react_agent/context.py` to take on a persona, or adding additional nodes and edges!
+While iterating on your graph, you can edit past state and rerun your app from past states to debug specific nodes. Local changes will be automatically applied via hot reload. Try adding an interrupt before the agent calls tools, editing the `react-agent` variation instructions in LaunchDarkly (or the offline fallback prompt in `src/react_agent/prompts.py`), or adding additional nodes and edges!
 
 Follow up requests will be appended to the same thread. You can create an entirely new thread, clearing previous history, using the `+` button in the top right.
 

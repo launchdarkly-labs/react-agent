@@ -11,13 +11,14 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
-from typing import Any, Literal, cast
+from typing import Any, Literal
 
 from langchain_core.messages import AIMessage, AnyMessage
 from langgraph.graph import StateGraph
 from langgraph.prebuilt import ToolNode
 from langgraph.runtime import Runtime
 from launchdarkly_ai_server import (
+    NativeTool,
     create_handler,
     execute_and_track,
     inspect_config,
@@ -73,11 +74,8 @@ def _build_react_subgraph(
     model = base_model.bind_tools(structured_tools) if structured_tools else base_model
 
     async def call_model(state: State) -> dict[str, Any]:
-        response = cast(
-            AIMessage,
-            await model.ainvoke(
-                [{"role": "system", "content": system_prompt}, *state.messages]
-            ),
+        response = await model.ainvoke(
+            [{"role": "system", "content": system_prompt}, *state.messages]
         )
         if state.is_last_step and response.tool_calls:
             return {
@@ -154,14 +152,19 @@ async def run_agent(
     async def _tracked_turn(
         cfg: dict[str, Any],
         _user_input: str | None,
-        tracked_tools: Mapping[str, Callable[..., Any]],
-        variables: dict[str, Any],
+        tracked_tools: Mapping[str, Callable[..., Any] | NativeTool] | None,
+        variables: dict[str, Any] | None,
         _history: list[dict[str, Any]] | None,
     ) -> dict[str, Any]:
         system_prompt = render_prompt_template(
             cfg.get("instructions") or "", variables or {}
         )
-        turn_graph = _build_react_subgraph(cfg, system_prompt, tracked_tools)
+        callable_tools: dict[str, Callable[..., Any]] = {
+            name: handler
+            for name, handler in (tracked_tools or {}).items()
+            if callable(handler)
+        }
+        turn_graph = _build_react_subgraph(cfg, system_prompt, callable_tools)
         result = await turn_graph.ainvoke({"messages": prior_messages})
         turn_messages = list(result["messages"])[prior_count:]
         captured_new_messages.extend(turn_messages)
@@ -191,9 +194,18 @@ async def run_agent(
         )
     except RuntimeError:
         # Guard against silently falling back when LaunchDarkly is healthy and
-        # serving an enabled variation.
-        if (await inspect_config(AI_CONFIG_KEY, DEFAULT_LD_CONTEXT)).get("enabled"):
+        # serving either an enabled or an explicitly disabled variation.
+        recheck = await inspect_config(AI_CONFIG_KEY, DEFAULT_LD_CONTEXT)
+        if recheck.get("enabled"):
             raise
+        if recheck.get("meta") is not None and not recheck.get("enabled"):
+            return {
+                "messages": [
+                    AIMessage(
+                        content="This assistant is currently disabled. Please try again later."
+                    )
+                ]
+            }
         system_prompt = served.render_instructions({"system_time": system_time})
         turn_graph = _build_react_subgraph(
             served.config, system_prompt, raw_tool_handlers

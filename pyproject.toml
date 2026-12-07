@@ -16,9 +16,8 @@ dependencies = [
     "langchain-fireworks>=0.1.7",
     "python-dotenv>=1.0.1",
     "langchain-tavily>=0.1",
-    "launchdarkly-server-sdk>=9.18.4",
+    "launchdarkly-server-sdk>=9.18.4,<10",
     "launchdarkly-ai-server>=1.1.0",
-    "launchdarkly-ai-langchain-agents>=1.0.0",
 ]
 
 

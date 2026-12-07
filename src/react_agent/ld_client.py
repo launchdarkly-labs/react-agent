@@ -6,7 +6,9 @@ selection, system prompts, and tool schemas come from LaunchDarkly AI configs
 with automatic per-turn telemetry and graceful offline fallback.
 
 By default, ``launchdarkly-ai-server`` 1.x captures prompt and response content
-on OpenTelemetry spans. To suppress span content capture, call::
+on OpenTelemetry spans emitted by SDK provider handlers and offline evaluation
+runs (custom ``create_handler`` functions do not emit OpenTelemetry spans on
+their own). To suppress span content capture, call::
 
     from launchdarkly_ai_server import SDKOptions, configure
     configure(options=SDKOptions(capture_content=False))
@@ -61,28 +63,84 @@ FALLBACK_CONFIG: dict[str, Any] = {
             "name": "search",
             "description": "Search for general web results using the Tavily search engine.",
             "type": "function",
+            "parameters": {
+                "type": "object",
+                "properties": {"query": {"type": "string"}},
+                "required": ["query"],
+            },
         }
     },
 }
 
-# Explicit allowlist of provider model parameters forwarded to LangChain chat
-# model constructors (never spread raw config parameters, which may contain
-# app-level keys such as tools or max_search_results).
-_MODEL_PARAM_ALLOWLIST = frozenset(
+# Explicit per-provider allowlist of model parameters forwarded to LangChain
+# chat model constructors (never spread raw config parameters, which may contain
+# app-level keys such as tools or max_search_results, or provider-incompatible
+# keys such as reasoning_effort on Anthropic or top_k on OpenAI).
+_DEFAULT_MODEL_PARAM_ALLOWLIST = frozenset(
     {
-        "frequency_penalty",
-        "max_completion_tokens",
         "max_tokens",
-        "presence_penalty",
-        "reasoning_effort",
-        "seed",
         "stop",
-        "stop_sequences",
         "temperature",
-        "top_k",
         "top_p",
     }
 )
+
+_MODEL_PARAM_ALLOWLIST: dict[str, frozenset[str]] = {
+    "anthropic": frozenset(
+        {
+            "max_tokens",
+            "stop_sequences",
+            "temperature",
+            "top_k",
+            "top_p",
+        }
+    ),
+    "openai": frozenset(
+        {
+            "frequency_penalty",
+            "max_completion_tokens",
+            "max_tokens",
+            "presence_penalty",
+            "reasoning_effort",
+            "seed",
+            "stop",
+            "temperature",
+            "top_p",
+        }
+    ),
+    "google_genai": frozenset(
+        {
+            "max_tokens",
+            "stop",
+            "temperature",
+            "top_k",
+            "top_p",
+        }
+    ),
+    "bedrock": frozenset(
+        {
+            "max_tokens",
+            "stop_sequences",
+            "temperature",
+            "top_p",
+        }
+    ),
+    "mistralai": frozenset(
+        {
+            "max_tokens",
+            "temperature",
+            "top_p",
+        }
+    ),
+    "fireworks": frozenset(
+        {
+            "max_tokens",
+            "stop",
+            "temperature",
+            "top_p",
+        }
+    ),
+}
 
 _PROVIDER_MAP = {
     "gemini": "google_genai",
@@ -186,11 +244,11 @@ async def resolve_agent_config(
             from_fallback=False,
         )
 
-    if inspected.get("config") is not None and not inspected.get("enabled"):
+    if inspected.get("meta") is not None and not inspected.get("enabled"):
         return ServedConfig(
             key=AI_CONFIG_KEY,
             enabled=False,
-            config=inspected["config"],
+            config={},
             meta=inspected.get("meta") or {},
             from_fallback=False,
         )
@@ -213,12 +271,15 @@ def map_provider_to_langchain(provider_name: str) -> str:
 
 
 def pick_model_parameters(config: dict[str, Any]) -> dict[str, Any]:
-    """Filter config model.parameters through an explicit provider allowlist."""
+    """Filter config model.parameters through a per-provider allowlist."""
+    provider_name = (config.get("provider") or {}).get("name") or "anthropic"
+    provider = map_provider_to_langchain(provider_name)
+    allowlist = _MODEL_PARAM_ALLOWLIST.get(provider, _DEFAULT_MODEL_PARAM_ALLOWLIST)
     raw = (config.get("model") or {}).get("parameters") or {}
     return {
         key: value
         for key, value in raw.items()
-        if key in _MODEL_PARAM_ALLOWLIST and value is not None
+        if key in allowlist and value is not None
     }
 
 
@@ -229,9 +290,10 @@ def create_chat_model(config: dict[str, Any]) -> BaseChatModel:
     provider = map_provider_to_langchain(provider_name)
     params = pick_model_parameters(config)
     extra: dict[str, Any] = {"use_responses_api": True} if provider == "openai" else {}
-    return init_chat_model(
+    model: BaseChatModel = init_chat_model(
         model=model_name,
         model_provider=provider,
         **extra,
         **params,
     )
+    return model
