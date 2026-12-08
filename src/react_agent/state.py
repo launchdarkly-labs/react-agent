@@ -3,8 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from operator import add
-from typing import Any, List, Optional, Sequence
+from typing import Sequence
 
 from langchain_core.messages import AnyMessage
 from langgraph.graph import add_messages
@@ -14,55 +13,17 @@ from typing_extensions import Annotated
 
 @dataclass
 class InputState:
-    """Defines the input state for the agent, representing a narrower interface to the outside world.
-
-    This class is used to define the initial state and structure of incoming data.
-    """
+    """Defines the input state for the agent, representing a narrower interface to the outside world."""
 
     messages: Annotated[Sequence[AnyMessage], add_messages] = field(
         default_factory=list
     )
-    """
-    Messages tracking the primary execution state of the agent.
-
-    Typically accumulates a pattern of:
-    1. HumanMessage - user input
-    2. AIMessage with .tool_calls - agent picking tool(s) to use to collect information
-    3. ToolMessage(s) - the responses (or errors) from the executed tools
-    4. AIMessage without .tool_calls - agent responding in unstructured format to the user
-    5. HumanMessage - user responds with the next conversational turn
-
-    Steps 2-5 may repeat as needed.
-
-    The `add_messages` annotation ensures that new messages are merged with existing ones,
-    updating by ID to maintain an "append-only" state unless a message with the same ID is provided.
-    """
+    """Messages tracking the primary execution state of the agent."""
 
 
 @dataclass
 class State(InputState):
-    """Represents the complete state of the agent, extending InputState with additional attributes.
-
-    This class can be used to store any information needed throughout the agent's lifecycle.
-    """
+    """Represents the complete state of the agent, extending InputState with managed runtime fields."""
 
     is_last_step: IsLastStep = field(default=False)
-    """
-    Indicates whether the current step is the last one before the graph raises an error.
-
-    This is a 'managed' variable, controlled by the state machine rather than user code.
-    It is set to 'True' when the step count reaches recursion_limit - 1.
-    """
-
-    # Run-scoped LaunchDarkly state. Created once on the first ``call_model``
-    # tick and reused for the rest of the run so every metric event shares one
-    # ``runId`` (the unit LaunchDarkly bills and groups by). The token fields
-    # use ``add`` so accumulating across loop iterations is a one-line return.
-    ai_config: Optional[Any] = None
-    tracker: Optional[Any] = None
-    tools: List[Any] = field(default_factory=list)
-    start_perf_ns: int = 0
-    input_tokens: Annotated[int, add] = 0
-    output_tokens: Annotated[int, add] = 0
-    total_tokens: Annotated[int, add] = 0
-    errored: bool = False
+    """Indicates whether the current step is the last one before the graph raises an error."""

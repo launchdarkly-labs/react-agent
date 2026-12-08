@@ -1,42 +1,111 @@
-"""This module provides example tools for web scraping and search functionality.
+"""Tool factories and config-scoped StructuredTool builders for the ReAct agent.
 
-It includes a basic Tavily search function (as an example)
-
-These tools are intended as free examples to get started. For production use,
-consider implementing more robust and specialized tools tailored to your needs.
+Each tool factory accepts the resolved AI config dictionary for a single turn
+and returns a closure capturing per-turn custom parameters (such as
+``max_search_results``), keeping config evaluation at once per turn.
 """
 
-from typing import Any, Callable, Dict
+from __future__ import annotations
 
+from collections.abc import Callable, Mapping
+from typing import Any
+
+from langchain_core.tools import StructuredTool
 from langchain_tavily import TavilySearch
-from ldai.models import AIAgentConfig
+from pydantic import BaseModel, Field
 
 
-def make_search(ai_config: AIAgentConfig) -> Callable[..., Any]:
-    """Build a search tool that closes over this run's max_search_results.
+class SearchArgs(BaseModel):
+    """Input schema for the Tavily search tool."""
 
-    Capturing the value at run setup keeps it stable across the turn (a
-    mid-run flag flip won't change it between two tool calls) and means
-    the tool body never re-evaluates the AI Config (which would emit an
-    extra $ld:ai:agent_config event per tool call).
-    """
-    max_results = ai_config.model.get_custom("max_search_results") or 10
+    query: str = Field(description="Search query string.")
 
-    async def search(query: str) -> dict:
-        """Search for general web results.
 
-        This function performs a search using the Tavily search engine, which is designed
-        to provide comprehensive, accurate, and trusted results. It's particularly useful
-        for answering questions about current events.
-        """
-        return await TavilySearch(max_results=max_results).ainvoke({"query": query})
+def make_search(ai_config: dict[str, Any]) -> Callable[..., Any]:
+    """Build a search tool that closes over this turn's max_search_results."""
+    custom = (ai_config.get("model") or {}).get("custom") or {}
+    raw_max_results = custom.get("max_search_results")
+    max_results = 10 if raw_max_results is None else int(raw_max_results)
+
+    async def search(query: str) -> dict[str, Any]:
+        """Search for general web results using the Tavily search engine."""
+        result: dict[str, Any] = await TavilySearch(max_results=max_results).ainvoke(
+            {"query": query}
+        )
+        return result
 
     return search
 
 
-# Registry of tool factories keyed by the LD AI Tool name. Each factory takes
-# the per-run AI Config and returns the actual callable. graph.py materializes
-# this into {name: callable} on the first call_model tick.
-TOOL_FACTORIES: Dict[str, Callable[[AIAgentConfig], Callable[..., Any]]] = {
+# Registry of tool factories keyed by the LaunchDarkly AI Tool name.
+TOOL_FACTORIES: dict[str, Callable[[dict[str, Any]], Callable[..., Any]]] = {
     "search": make_search,
 }
+
+# Explicit Pydantic input schemas keyed by LaunchDarkly AI Tool name.
+# Required because launchdarkly_ai_server.wrap_tool_handlers wraps tool
+# callables in ``async def wrapper(*args, **kwargs)`` without functools.wraps,
+# so LangChain cannot infer tool arguments from the wrapped signature alone.
+TOOL_ARGS_SCHEMAS: dict[str, type[BaseModel]] = {
+    "search": SearchArgs,
+}
+
+
+def configured_tool_specs(ai_config: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """Return tool definitions attached to the active AI config variation."""
+    specs: dict[str, dict[str, Any]] = {}
+
+    raw_tools = ai_config.get("tools")
+    if isinstance(raw_tools, Mapping):
+        for name, spec in raw_tools.items():
+            specs[str(name)] = dict(spec) if isinstance(spec, Mapping) else {"name": str(name)}
+    elif isinstance(raw_tools, list):
+        for item in raw_tools:
+            if isinstance(item, Mapping) and item.get("name"):
+                specs[str(item["name"])] = dict(item)
+
+    param_tools = ((ai_config.get("model") or {}).get("parameters") or {}).get("tools")
+    if isinstance(param_tools, list):
+        for item in param_tools:
+            if isinstance(item, Mapping) and item.get("name"):
+                specs.setdefault(str(item["name"]), dict(item))
+
+    return specs
+
+
+def _args_schema_for_tool(
+    name: str, spec: Mapping[str, Any]
+) -> type[BaseModel] | dict[str, Any] | None:
+    """Resolve an explicit args_schema for a tool so wrapped handlers invoke cleanly."""
+    if name in TOOL_ARGS_SCHEMAS:
+        return TOOL_ARGS_SCHEMAS[name]
+    params = spec.get("parameters")
+    if isinstance(params, Mapping) and params:
+        return dict(params)
+    return None
+
+
+def build_structured_tools(
+    ai_config: dict[str, Any],
+    tool_handlers: Mapping[str, Callable[..., Any]],
+) -> list[StructuredTool]:
+    """Wrap only the handlers attached to the active variation as StructuredTools."""
+    specs = configured_tool_specs(ai_config)
+    structured: list[StructuredTool] = []
+    for name, fn in tool_handlers.items():
+        if name not in specs:
+            continue
+        spec = specs[name]
+        description = str(
+            spec.get("description") or (fn.__doc__ or "").strip() or f"Run {name}"
+        )
+        args_schema = _args_schema_for_tool(name, spec)
+        structured.append(
+            StructuredTool.from_function(
+                coroutine=fn,
+                name=name,
+                description=description,
+                args_schema=args_schema,
+            )
+        )
+    return structured
