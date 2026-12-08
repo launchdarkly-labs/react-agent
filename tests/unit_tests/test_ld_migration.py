@@ -45,6 +45,7 @@ def test_pick_model_parameters_enforces_per_provider_allowlist() -> None:
                 "max_tokens": 512,
                 "top_k": 40,
                 "stop_sequences": ["DONE"],
+                "temperature": 0.7,
                 "reasoning_effort": "high",
                 "frequency_penalty": 0.5,
                 "max_search_results": 5,
@@ -67,6 +68,8 @@ def test_pick_model_parameters_enforces_per_provider_allowlist() -> None:
                 "max_tokens": 512,
                 "reasoning_effort": "medium",
                 "frequency_penalty": 0.2,
+                "temperature": 0.7,
+                "stop": ["DONE"],
                 "top_k": 40,
                 "stop_sequences": ["DONE"],
                 "max_search_results": 5,
@@ -164,6 +167,56 @@ async def test_resolve_agent_config_preserves_disabled_variation(
         assert served.enabled is False
         assert served.config == {}
         assert served.from_fallback is False
+
+
+async def test_resolve_agent_config_raises_on_enabled_invalid_variation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("LD_SDK_KEY", "sdk-test-key")
+    ld_client.reset_client_retry_state()
+
+    with (
+        patch.object(ld_client, "init_client", new=AsyncMock(return_value=None)),
+        patch.object(
+            ld_client,
+            "inspect_config",
+            new=AsyncMock(
+                return_value={
+                    "enabled": True,
+                    "config": None,
+                    "meta": {"enabled": True, "variationKey": "broken"},
+                }
+            ),
+        ),
+    ):
+        with pytest.raises(ValueError, match="failed validation"):
+            await ld_client.resolve_agent_config()
+
+
+async def test_resolve_agent_config_falls_back_when_meta_is_none(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("LD_SDK_KEY", "sdk-test-key")
+    ld_client.reset_client_retry_state()
+
+    with (
+        patch.object(ld_client, "init_client", new=AsyncMock(return_value=None)),
+        patch.object(
+            ld_client,
+            "inspect_config",
+            new=AsyncMock(
+                return_value={
+                    "enabled": False,
+                    "config": None,
+                    "meta": None,
+                }
+            ),
+        ),
+    ):
+        served = await ld_client.resolve_agent_config()
+        assert served.from_fallback is True
+        assert served.enabled is True
+        assert served.config == ld_client.FALLBACK_CONFIG
 
 
 async def test_execute_and_track_with_real_testdata_invokes_wrapped_search_tool(

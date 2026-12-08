@@ -1256,14 +1256,14 @@ otel = [
 
 [[package]]
 name = "launchdarkly-ai-server"
-version = "1.2.0"
+version = "1.2.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "opentelemetry-api" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/c4/a7/42d60d702a6245e92b357c28228d2467565f012b0d11710799afbebd5cfb/launchdarkly_ai_server-1.2.0.tar.gz", hash = "sha256:da7bb10d791430c95fa1386f56d1bbb6a3682141e13d490fc785cba8413c70cd", size = 536926, upload-time = "2026-12-01T07:27:10.353Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/70/49/91689f7891874dbd8c4232fc720ff58511ab12e7188f4719d5384b1a8a51/launchdarkly_ai_server-1.2.1.tar.gz", hash = "sha256:694aff6e91b65cacce825704f9609e0c438459d6041c781ae18dec5025061a74", size = 540902, upload-time = "2026-12-08T00:59:26.818Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/69/ac/dec217a9edb6fe37a0478858414a31113ff282acca081a60b077301cad9b/launchdarkly_ai_server-1.2.0-py3-none-any.whl", hash = "sha256:77a79c740359cfd46329db0f33b6bafbf7840f1a5b8066f99f8e3c839b3417a6", size = 235677, upload-time = "2026-12-01T07:27:09.332Z" },
+    { url = "https://files.pythonhosted.org/packages/2d/b3/3f00831b7ae7863f808e066f0fc41c2df996a61e5da9d47d9b29a7496f3b/launchdarkly_ai_server-1.2.1-py3-none-any.whl", hash = "sha256:85c568b816f743f1525306a6e5841da204ac2b53e2e4bbfb4a89bf4c568dc24e", size = 236847, upload-time = "2026-12-08T00:59:25.435Z" },
 ]
 
 [[package]]
@@ -2322,12 +2322,12 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "langchain", specifier = ">=1.0.0" },
-    { name = "langchain-anthropic", specifier = ">=0.1.23" },
-    { name = "langchain-fireworks", specifier = ">=0.1.7" },
-    { name = "langchain-openai", specifier = ">=0.1.22" },
-    { name = "langchain-tavily", specifier = ">=0.1" },
+    { name = "langchain-anthropic", specifier = ">=1.0.0" },
+    { name = "langchain-fireworks", specifier = ">=1.0.0" },
+    { name = "langchain-openai", specifier = ">=1.0.0" },
+    { name = "langchain-tavily", specifier = ">=0.2.16" },
     { name = "langgraph", specifier = ">=1.0.0" },
-    { name = "launchdarkly-ai-server", specifier = ">=1.1.0" },
+    { name = "launchdarkly-ai-server", specifier = ">=1.1.0,<2" },
     { name = "launchdarkly-server-sdk", specifier = ">=9.18.4,<10" },
     { name = "mypy", marker = "extra == 'dev'", specifier = ">=1.11.1" },
     { name = "python-dotenv", specifier = ">=1.0.1" },

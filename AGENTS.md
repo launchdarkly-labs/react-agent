@@ -30,7 +30,7 @@ LangGraph ReAct agent migrated from hardcoded prompts, models, and tools to Laun
 
 ## SDK 1.x guardrails
 
-- Uses `launchdarkly-ai-server>=1.1.0` (`init_client`, `inspect_config`, `parse_template`, `create_handler`, `execute_and_track`).
-- Do not hardcode `temperature` in fallback configs or model calls (Claude 5.5 and GPT-6 reject it).
+- Uses `launchdarkly-ai-server>=1.1.0,<2` (`init_client`, `inspect_config`, `parse_template`, `create_handler`, `execute_and_track`).
+- Do not hardcode `temperature` in fallback configs or model calls (Claude 5.5 and GPT-6 reject it); `pick_model_parameters()` also filters `temperature` out for Anthropic and OpenAI and omits `stop` for the OpenAI Responses API.
 - Extract message text through `AIMessage.text` (`utils.get_message_text`) so thinking blocks and Responses API list payloads stay clean.
 - OpenTelemetry span content capture defaults to `True` for SDK provider handlers and offline evaluation runs (custom `create_handler` functions do not emit OpenTelemetry spans on their own); call `configure(options=SDKOptions(capture_content=False))` if you need to suppress prompt and response text on spans.

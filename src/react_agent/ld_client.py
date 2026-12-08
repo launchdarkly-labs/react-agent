@@ -76,6 +76,8 @@ FALLBACK_CONFIG: dict[str, Any] = {
 # chat model constructors (never spread raw config parameters, which may contain
 # app-level keys such as tools or max_search_results, or provider-incompatible
 # keys such as reasoning_effort on Anthropic or top_k on OpenAI).
+# Anthropic and OpenAI omit `temperature` (Claude 5.5 and GPT-6 reject it), and
+# OpenAI omits `stop` because the Responses API payload builder drops it.
 _DEFAULT_MODEL_PARAM_ALLOWLIST = frozenset(
     {
         "max_tokens",
@@ -90,7 +92,6 @@ _MODEL_PARAM_ALLOWLIST: dict[str, frozenset[str]] = {
         {
             "max_tokens",
             "stop_sequences",
-            "temperature",
             "top_k",
             "top_p",
         }
@@ -103,8 +104,6 @@ _MODEL_PARAM_ALLOWLIST: dict[str, frozenset[str]] = {
             "presence_penalty",
             "reasoning_effort",
             "seed",
-            "stop",
-            "temperature",
             "top_p",
         }
     ),
@@ -221,8 +220,11 @@ async def resolve_agent_config(
 ) -> ServedConfig:
     """Resolve the ReAct agent's AI config from LaunchDarkly or fallback.
 
-    When LaunchDarkly is reachable and returns an explicit disabled variation,
-    that disabled state is preserved rather than falling back to defaults.
+    Preserves an explicit disabled variation rather than falling back to
+    defaults, raises ``ValueError`` if LaunchDarkly serves an enabled variation
+    whose config fails validation, and falls back to ``FALLBACK_CONFIG`` only
+    when no SDK key is configured or LaunchDarkly is unreachable (``meta`` is
+    ``None``).
     """
     ld_context = context or DEFAULT_LD_CONTEXT
     if not await ensure_client():
@@ -235,16 +237,24 @@ async def resolve_agent_config(
         )
 
     inspected = await inspect_config(AI_CONFIG_KEY, ld_context)
-    if inspected.get("enabled") and inspected.get("config"):
-        return ServedConfig(
-            key=AI_CONFIG_KEY,
-            enabled=True,
-            config=inspected["config"],
-            meta=inspected.get("meta") or {},
-            from_fallback=False,
+    if inspected.get("enabled"):
+        if inspected.get("config"):
+            return ServedConfig(
+                key=AI_CONFIG_KEY,
+                enabled=True,
+                config=inspected["config"],
+                meta=inspected.get("meta") or {},
+                from_fallback=False,
+            )
+        meta = inspected.get("meta") or {}
+        variation_key = meta.get("variationKey")
+        raise ValueError(
+            f"LaunchDarkly AI config '{AI_CONFIG_KEY}' is enabled "
+            f"(variation={variation_key!r}) but failed validation; "
+            "refusing to fall back silently."
         )
 
-    if inspected.get("meta") is not None and not inspected.get("enabled"):
+    if inspected.get("meta") is not None:
         return ServedConfig(
             key=AI_CONFIG_KEY,
             enabled=False,

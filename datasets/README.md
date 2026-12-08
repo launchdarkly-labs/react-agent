@@ -24,5 +24,6 @@ Follow the [Evaluate RAG agent answers offline with LLM-as-a-judge in LaunchDark
    Toxicity.
 
 Use offline evaluations as your pre-rollout regression gate. If you need
-programmatic evaluation runs in Python, use `run_judge` and `run_judges`
-from `launchdarkly-ai-server` 1.x.
+programmatic dataset evaluation runs in Python, call `init_evaluations()` from
+`launchdarkly-ai-server` 1.x to obtain an `EvaluationsModule` and execute runs
+with `EvaluationsModule.run()` (along with `AIConfig` and `DatasetRow`).
