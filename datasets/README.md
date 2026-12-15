@@ -7,7 +7,7 @@ verifies `{{system_time}}` was interpolated into the instructions.
 
 ## Recommended flow
 
-Follow the [Evaluate RAG agent answers offline with LLM-as-a-judge in LaunchDarkly](https://launchdarkly.com/docs/tutorials/offline-evals) tutorial:
+Follow the [Evaluate RAG agent answers offline with LLM-as-a-judge in LaunchDarkly](https://launchdarkly.com/docs/tutorials/offline-evals?utm_source=github&utm_medium=sample_repo&utm_campaign=devrel&utm_term=agent_control&utm_content=react_agent_datasets) tutorial:
 
 1. Open **Agent management > Agents > `react-agent`** in LaunchDarkly and
    open the **Playground**.
